@@ -23,6 +23,7 @@ from pathlib import Path
 import duckdb
 
 from .config import settings
+from .executor import DUCKDB_LOCK
 from .store import delete_dataset_metadata, get_dataset, list_datasets, save_dataset
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -240,14 +241,15 @@ def upload_dataset(data: bytes, filename: str, workspace: str = "demo") -> dict:
     ddl_cols = ", ".join(
         f'"{c["name"]}" {_DUCKDB_TYPES[c["type"]]}' for c in columns)
     placeholders = ", ".join("?" for _ in columns)
-    con = _duckdb_write_connection()
-    try:
-        con.execute(f'CREATE TABLE "{table}" ({ddl_cols})')
-        con.executemany(f'INSERT INTO "{table}" VALUES ({placeholders})', parsed["rows"])
-        con.commit()
-        con.execute("CHECKPOINT")
-    finally:
-        con.close()
+    with DUCKDB_LOCK:
+        con = _duckdb_write_connection()
+        try:
+            con.execute(f'CREATE TABLE "{table}" ({ddl_cols})')
+            con.executemany(f'INSERT INTO "{table}" VALUES ({placeholders})', parsed["rows"])
+            con.commit()
+            con.execute("CHECKPOINT")
+        finally:
+            con.close()
     record = {
         "id": dataset_id,
         "filename": filename,
@@ -291,12 +293,13 @@ def delete_dataset(dataset_id: str) -> bool:
     ds = get_dataset(dataset_id)
     if not ds:
         return False
-    con = _duckdb_write_connection()
-    try:
-        con.execute(f'DROP TABLE IF EXISTS "{ds["table_name"]}"')
-        con.commit()
-        con.execute("CHECKPOINT")
-    finally:
-        con.close()
+    with DUCKDB_LOCK:
+        con = _duckdb_write_connection()
+        try:
+            con.execute(f'DROP TABLE IF EXISTS "{ds["table_name"]}"')
+            con.commit()
+            con.execute("CHECKPOINT")
+        finally:
+            con.close()
     delete_dataset_metadata(dataset_id)
     return True

@@ -1,36 +1,19 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api, getStoredUser } from './api'
-import { Chart } from './charts'
+import { AuthPage, Landing } from './Public'
+import { BarChart, Chart, COMPARE, HBarList, SERIES, Sparkline, StackBar, TrendChart, fmtLabel, fmtValue } from './charts'
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000'
 
-const DEMO_QUESTIONS = [
-  'What is total revenue?',
-  'What is total revenue by month?',
-  'What is total revenue by region?',
-  'What are the top products by revenue?',
-  'What are the top product categories by revenue?',
-  'How many orders were there?',
-  'What is the average order value?',
-  'What is the average order value by region?',
-  'How many active customers do we have?',
-  'What is the monthly churn rate?',
-  'Show churn by month.',
-  'What is total revenue in March?',
-  'What is total revenue by channel?',
-  'What is total revenue and total orders by month?',
+const SUGGESTED: { label: string; questions: string[] }[] = [
+  { label: 'Revenue', questions: ['What is total revenue?', 'What is total revenue by month?', 'What is total revenue by region?', 'What is total revenue by channel?', 'What is total revenue in March?', 'What is total revenue and total orders by month?'] },
+  { label: 'Products', questions: ['What are the top products by revenue?', 'What are the top product categories by revenue?'] },
+  { label: 'Orders & customers', questions: ['How many orders were there?', 'What is the average order value?', 'What is the average order value by region?', 'How many active customers do we have?'] },
+  { label: 'Retention', questions: ['What is the monthly churn rate?', 'Show churn by month.'] },
 ]
 
-const DEMO_GROUPS: { label: string; color: string; questions: string[] }[] = [
-  { label: 'Revenue', color: '#175cd3', questions: DEMO_QUESTIONS.slice(0, 3).concat(DEMO_QUESTIONS.slice(11)) },
-  { label: 'Products', color: '#067647', questions: DEMO_QUESTIONS.slice(3, 5) },
-  { label: 'Orders & customers', color: '#b54708', questions: DEMO_QUESTIONS.slice(5, 9) },
-  { label: 'Churn', color: '#b42318', questions: DEMO_QUESTIONS.slice(9, 11) },
-]
-
-const PIPELINE_STEPS = ['Classify', 'Resolve', 'Plan', 'Draft', 'Validate', 'Execute', 'Explain']
-
-const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December']
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const MON3 = MONTHS.map((m) => m.slice(0, 3))
 
 function resolveClarifying(run: any, option: string): string {
   for (const m of MONTHS) if (option.startsWith(m)) return `What is total revenue in ${m}?`
@@ -44,65 +27,155 @@ function resolveClarifying(run: any, option: string): string {
   return option
 }
 
-function metricIcon(name: string): string {
-  if (name.includes('revenue')) return '$'
-  if (name.includes('order')) return '#'
-  if (name.includes('average')) return '≡'
-  if (name.includes('customer')) return '○'
-  if (name.includes('churn')) return '↘'
-  return '◆'
+const pretty = (s: string) => s.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+
+function timeAgo(ts: number | undefined): string {
+  if (!ts) return '—'
+  const s = Math.max(0, Date.now() / 1000 - ts)
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-function prettyMetric(name: string): string {
-  return name.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
-const Icon = ({ d, children }: { d?: string; children?: React.ReactNode }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {d ? <path d={d} /> : children}
-  </svg>
+/* ---------- icons (stroke, 16px) ---------- */
+const I = ({ children }: { children: React.ReactNode }) => (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
 )
-const ICONS: Record<string, React.ReactNode> = {
-  ask: <Icon><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></Icon>,
-  semantic: <Icon><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></Icon>,
-  history: <Icon><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15.5 13.5" /></Icon>,
-  insights: <Icon d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />,
-  eval: <Icon><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><polyline points="9 11.5 11 13.5 15 9.5" /></Icon>,
-  data: <Icon><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></Icon>,
+const ICON: Record<string, React.ReactNode> = {
+  overview: <I><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" /><rect x="14" y="12" width="7" height="9" rx="1" /><rect x="3" y="16" width="7" height="5" rx="1" /></I>,
+  ask: <I><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></I>,
+  history: <I><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></I>,
+  semantic: <I><path d="m12 3 9 5-9 5-9-5 9-5z" /><path d="m3 13 9 5 9-5" /></I>,
+  data: <I><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></I>,
+  insights: <I><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></I>,
+  eval: <I><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></I>,
+  search: <I><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></I>,
+  refresh: <I><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 12A9 9 0 0 1 18.5 5.8L21 8" /><path d="M21 3v5h-5" /><path d="M3 21v-5h5" /></I>,
+  arrow: <I><path d="M7 17 17 7" /><path d="M8 7h9v9" /></I>,
+  code: <I><path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" /></I>,
+  menu: <I><path d="M4 6h16M4 12h16M4 18h16" /></I>,
+  upload: <I><path d="M12 15V3" /><path d="m7 8 5-5 5 5" /><path d="M20 15v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4" /></I>,
 }
-const TABS = ['ask', 'data', 'semantic', 'history', 'insights', 'eval'] as const
+
+type AppPage = 'overview' | 'ask' | 'history' | 'semantic' | 'data' | 'insights' | 'eval'
+type Page = AppPage | 'home' | 'login' | 'signup'
+const NAV: { group: string; items: { id: AppPage; label: string }[] }[] = [
+  { group: 'Analytics', items: [{ id: 'overview', label: 'Overview' }, { id: 'ask', label: 'Ask' }, { id: 'history', label: 'Query history' }] },
+  { group: 'Model', items: [{ id: 'semantic', label: 'Semantic layer' }, { id: 'data', label: 'Datasets' }] },
+  { group: 'Operations', items: [{ id: 'insights', label: 'Scheduled insights' }, { id: 'eval', label: 'Evaluation' }] },
+]
+const TITLES: Record<AppPage, [string, string]> = {
+  overview: ['Overview', 'Store performance across revenue, orders, customers and retention.'],
+  ask: ['Ask', 'Plain-English questions, answered with validated read-only SQL.'],
+  history: ['Query history', 'Every question asked in this workspace, with its SQL and cost.'],
+  semantic: ['Semantic layer', 'The metrics, dimensions and joins the planner is allowed to use.'],
+  data: ['Datasets', 'Upload a CSV and query it with the same validator and executor.'],
+  insights: ['Scheduled insights', 'Saved questions that re-run on a cadence and alert on thresholds.'],
+  eval: ['Evaluation', 'Golden-set accuracy, safety suite and ablation from a live run.'],
+}
+
+/* ---------- small building blocks ---------- */
+function Panel({ title, sub, actions, children, sql, className = '', flush }: {
+  title?: React.ReactNode; sub?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode
+  sql?: string; className?: string; flush?: boolean
+}) {
+  const [showSql, setShowSql] = useState(false)
+  return (
+    <section className={`panel ${className}`}>
+      {(title || actions || sql) && (
+        <header className="panel-head">
+          <div className="panel-titles">
+            {title && <h3>{title}</h3>}
+            {sub && <p>{sub}</p>}
+          </div>
+          <div className="panel-actions">
+            {actions}
+            {sql && (
+              <button className={`icon-btn ${showSql ? 'on' : ''}`} onClick={() => setShowSql((v) => !v)} title="Show the validated SQL behind this panel" aria-pressed={showSql}>
+                {ICON.code}
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+      {showSql && sql && <pre className="panel-sql">{sql}</pre>}
+      <div className={flush ? 'panel-body flush' : 'panel-body'}>{children}</div>
+    </section>
+  )
+}
+
+function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.value} className={value === o.value ? 'on' : ''} aria-pressed={value === o.value} onClick={() => onChange(o.value)}>{o.label}</button>
+      ))}
+    </div>
+  )
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, string> = { executed: 'ok', blocked: 'warn', refused: 'warn', clarifying: 'info', failed: 'bad', active: 'ok', paused: 'warn', paused_on_schema_change: 'warn' }
+  return <span className={`badge ${map[status] || ''}`}><i />{pretty(status)}</span>
+}
+
+function Delta({ cur, prev, invert, label }: { cur: number | null; prev: number | null; invert?: boolean; label: string }) {
+  if (cur == null || prev == null || prev === 0) return <span className="delta flat">{label}</span>
+  const pct = ((cur - prev) / Math.abs(prev)) * 100
+  const up = pct >= 0
+  const good = invert ? !up : up
+  return (
+    <span className={`delta ${Math.abs(pct) < 0.05 ? 'flat' : good ? 'good' : 'bad'}`}>
+      {up ? '▲' : '▼'} {Math.abs(pct).toFixed(1)}% <span className="delta-vs">{label}</span>
+    </span>
+  )
+}
+
+/* ======================================================================= */
+
+const PUBLIC: Page[] = ['home', 'login', 'signup']
+const PAGES = [...Object.keys(TITLES), ...PUBLIC] as Page[]
+const history_push = (hash: string) => window.history.pushState(null, '', hash)
+function pageFromHash(): Page {
+  const h = window.location.hash.replace(/^#\/?/, '')
+  if (!h) return 'home'
+  if (h.startsWith('run/')) return 'ask'
+  return (PAGES as string[]).includes(h) ? (h as Page) : 'overview'
+}
 
 export default function App() {
-  const [tab, setTab] = useState('ask')
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [page, setPageState] = useState<Page>(pageFromHash)
+  const [navOpen, setNavOpen] = useState(false)
   const [question, setQuestion] = useState('')
+  const [quick, setQuick] = useState('')
   const [workspace, setWorkspace] = useState('demo')
   const [run, setRun] = useState<any>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [health, setHealth] = useState<any>(null)
   const [history, setHistory] = useState<any[]>([])
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'executed' | 'blocked' | 'clarifying'>('all')
   const [metrics, setMetrics] = useState<any[]>([])
   const [models, setModels] = useState<any>(null)
   const [insights, setInsights] = useState<any[]>([])
   const [insightRuns, setInsightRuns] = useState<Record<string, any>>({})
   const [evalResult, setEvalResult] = useState<any>(null)
+  const [evalRunning, setEvalRunning] = useState(false)
   const [followUp, setFollowUp] = useState('')
-  // CSV uploads (Data tab): file picker + list of uploaded datasets.
+  const [overview, setOverview] = useState<any>(null)
+  const [ovYear, setOvYear] = useState<'2025' | '2024' | 'all'>('2025')
+  const [ovError, setOvError] = useState('')
+  const [ovLoading, setOvLoading] = useState(false)
   const [datasets, setDatasets] = useState<any[]>([])
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [uploadSuccess, setUploadSuccess] = useState<any>(null)
-  // Auth: the app works fully logged out (anonymous = demo workspace).
-  // Signing in unlocks saving insights, running evals and admin limits.
+  const [dragOver, setDragOver] = useState(false)
   const [user, setUser] = useState<any>(() => getStoredUser())
-  const [showLogin, setShowLogin] = useState(false)
-  const [loginMode, setLoginMode] = useState<'signin' | 'register'>('signin')
-  const [loginEmail, setLoginEmail] = useState('')
-  const [loginName, setLoginName] = useState('')
-  const [loginPassword, setLoginPassword] = useState('')
-  const [loginError, setLoginError] = useState('')
+  const [returnTo, setReturnTo] = useState<Page>('overview')
+  const quickRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth({ status: 'unreachable' }))
@@ -113,23 +186,88 @@ export default function App() {
     api.insights().then((d) => setInsights(d.insights || [])).catch(() => {})
   }, [])
 
-  function refreshHistory() {
-    api.history().then((d) => setHistory(d.runs || [])).catch(() => {})
+  useEffect(() => { loadOverview() }, [ovYear])
+
+  // Hash routing: #history, #semantic … and #run/<id> to reopen a saved answer.
+  useEffect(() => {
+    function sync() {
+      const h = window.location.hash.replace(/^#\/?/, '')
+      if (h.startsWith('run/')) {
+        const id = h.slice(4)
+        if (id && id !== run?.id) api.run(id).then((r) => { setRun(r); setError('') }).catch((e) => setError(e.message))
+      }
+      setPageState(pageFromHash())
+    }
+    sync()
+    window.addEventListener('hashchange', sync)
+    return () => window.removeEventListener('hashchange', sync)
+  }, [])
+
+  function setPage(p: Page, hash?: string) {
+    setPageState(p)
+    const next = `#${hash || p}`
+    if (window.location.hash !== next) history_push(next)
   }
 
-  function refreshDatasets() {
-    api.datasets().then((d) => setDatasets(d.datasets || [])).catch(() => {})
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement
+      if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) { e.preventDefault(); quickRef.current?.focus() }
+      if (e.key === 'Escape') setNavOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  function loadOverview() {
+    setOvLoading(true); setOvError('')
+    api.overview(ovYear === 'all' ? undefined : Number(ovYear))
+      .then(setOverview)
+      .catch((e) => setOvError(e.message || 'Could not load the overview.'))
+      .finally(() => setOvLoading(false))
+  }
+  function refreshHistory() { api.history().then((d) => setHistory(d.runs || [])).catch(() => {}) }
+  function refreshDatasets() { api.datasets().then((d) => setDatasets(d.datasets || [])).catch(() => {}) }
+
+  function go(p: Page) { setPage(p); setNavOpen(false); window.scrollTo({ top: 0 }) }
+
+  async function ask(q?: string) {
+    const text = (q || question).trim()
+    if (!text) return
+    setQuestion(text)
+    setPage('ask')
+    setLoading(true); setError(''); setRun(null)
+    try {
+      const r = await api.ask(text, workspace)
+      setRun(r); refreshHistory()
+      window.history.replaceState(null, '', `#run/${r.id}`)
+    } catch (e: any) {
+      setError(e.message || `Request failed. Is the backend running at ${API_BASE}?`)
+    } finally { setLoading(false) }
+  }
+
+  async function sendFollowUp() {
+    if (!run?.id || !followUp.trim()) return
+    setLoading(true)
+    try {
+      const r = await api.followUp(run.id, followUp)
+      setRun(r); setFollowUp(''); refreshHistory()
+      window.history.replaceState(null, '', `#run/${r.id}`)
+    }
+    catch (e: any) { setError(e.message) } finally { setLoading(false) }
+  }
+
+  async function openRun(id: string) {
+    try { setRun(await api.run(id)); setError(''); setNavOpen(false); setPage('ask', `run/${id}`); window.scrollTo({ top: 0 }) }
+    catch (e: any) { setError(e.message) }
   }
 
   async function doUpload() {
     if (!uploadFile) return
     setUploading(true); setUploadError(''); setUploadSuccess(null)
-    try {
-      const ds = await api.uploadCsv(uploadFile)
-      setUploadSuccess(ds); setUploadFile(null); refreshDatasets()
-    } catch (e: any) {
-      setUploadError(e.message || 'Upload failed. Check the file is a CSV under 5 MB and try again.')
-    } finally { setUploading(false) }
+    try { const ds = await api.uploadCsv(uploadFile); setUploadSuccess(ds); setUploadFile(null); refreshDatasets() }
+    catch (e: any) { setUploadError(e.message || 'Upload failed. Check the file is a CSV under 5 MB and try again.') }
+    finally { setUploading(false) }
   }
 
   async function deleteDataset(id: string) {
@@ -140,67 +278,22 @@ export default function App() {
     } catch (e: any) { setUploadError(e.message || 'Could not delete the dataset.') }
   }
 
-  function goTab(t: typeof TABS[number]) {
-    setTab(t)
-    setMenuOpen(false)
-    window.scrollTo({ top: 0 })
-  }
-
-  async function ask(q?: string) {
-    const text = (q || question).trim()
-    if (!text) return
-    setLoading(true); setError(''); setRun(null)
-    try {
-      const r = await api.ask(text, workspace)
-      setRun(r); refreshHistory()
-    } catch (e: any) {
-      setError(e.message || 'Request failed. Is the backend running on http://localhost:8000?')
-    } finally { setLoading(false) }
-  }
-
-  async function sendFollowUp() {
-    if (!run?.id || !followUp.trim()) return
-    setLoading(true)
-    try {
-      const r = await api.followUp(run.id, followUp)
-      setRun(r); setFollowUp(''); refreshHistory()
-    } catch (e: any) { setError(e.message) } finally { setLoading(false) }
-  }
-
   async function runEval() {
-    setLoading(true)
+    setEvalRunning(true); setError('')
     try { setEvalResult(await api.runEval()) } catch (e: any) {
       setError(e.message)
-      if ((e.message || '').includes('sign in')) setShowLogin(true)
-    } finally { setLoading(false) }
+      if ((e.message || '').includes('sign in')) requireLogin()
+    } finally { setEvalRunning(false) }
   }
 
-  async function submitAuth(e?: React.FormEvent) {
-    e?.preventDefault()
-    setLoginError('')
-    try {
-      const d = loginMode === 'register'
-        ? await api.register(loginEmail.trim(), loginName.trim() || loginEmail.split('@')[0], loginPassword)
-        : await api.login(loginEmail.trim(), loginPassword)
-      setUser({ email: d.email, name: d.name, role: d.role })
-      setShowLogin(false); setLoginPassword('')
-    } catch (err: any) {
-      setLoginError(err.message || 'Sign-in failed. Check the email and password.')
-    }
+  /** Send the user to the sign-in page and bring them back here afterwards. */
+  function requireLogin() {
+    if (!PUBLIC.includes(page)) setReturnTo(page)
+    setError('')
+    go('login')
   }
 
-  function fillDemo(admin: boolean) {
-    setLoginMode('signin')
-    setLoginEmail(admin ? 'admin@querypilot.local' : 'demo@querypilot.local')
-    setLoginPassword(admin ? 'admin123' : 'demo123')
-    setLoginError('')
-  }
-
-  function signOut() {
-    api.logout()
-    setUser(null)
-    setShowLogin(false)
-  }
+  function signOut() { api.logout(); setUser(null) }
 
   async function saveInsight() {
     if (!run) return
@@ -208,589 +301,767 @@ export default function App() {
       await api.createInsight({ run_id: run.id, question: run.question, sql: run.sql, cadence: 'daily', threshold: null })
     } catch (e: any) {
       setError(e.message || 'Could not save the insight.')
-      if ((e.message || '').includes('sign in')) setShowLogin(true)
+      if ((e.message || '').includes('sign in')) requireLogin()
       return
     }
     const d = await api.insights(); setInsights(d.insights || [])
-    setTab('insights')
+    go('insights')
   }
+
+  async function reloadInsights() { const d = await api.insights(); setInsights(d.insights || []) }
 
   async function runInsightNow(id: string) {
     try {
       const r = await api.runInsightNow(id)
       setInsightRuns((prev) => ({ ...prev, [id]: r }))
-      const d = await api.insights(); setInsights(d.insights || [])
+      await reloadInsights()
     } catch (e: any) {
       setError(e.message || 'Could not run the insight.')
-      if ((e.message || '').includes('sign in')) setShowLogin(true)
+      if ((e.message || '').includes('sign in')) requireLogin()
     }
   }
 
   const healthOk = health?.status === 'ok'
   const healthKnown = !!health?.status
+  const filteredHistory = history.filter((r) => historyFilter === 'all'
+    || (historyFilter === 'blocked' ? ['blocked', 'refused', 'failed'].includes(r.status) : r.status === historyFilter))
+  if (page === 'home') {
+    return <Landing user={user} onDemo={() => go('overview')} onSignIn={() => go('login')} onSignUp={() => go('signup')} />
+  }
+  if (page === 'login' || page === 'signup') {
+    return (
+      <AuthPage mode={page} onMode={(m) => go(m)} onHome={() => go('home')} onSkip={() => go(returnTo)}
+        onSuccess={(u) => { setUser(u); go(returnTo) }} />
+    )
+  }
+  const [title, subtitle] = TITLES[page]
 
   return (
-    <div className="app">
-      <header className="navbar">
-        <div className="navbar-inner">
-          <button className="brand" onClick={() => goTab('ask')} aria-label="QueryPilot — home">
-            <div className="logo-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13 2 4.5 13.5H11L9.5 22 19 9.5h-6.5L13 2z" />
-              </svg>
+    <div className={`shell ${navOpen ? 'nav-open' : ''}`}>
+      {/* ------------------------------------------------ sidebar */}
+      <aside className="sidebar" aria-label="Main navigation">
+        <button className="side-brand" onClick={() => go('home')} title="QueryPilot home">
+          <div className="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 18V9M10 18V5M16 18v-6M22 18H2" /></svg>
+          </div>
+          <span>QueryPilot</span>
+        </button>
+
+        <label className="ws-picker">
+          <span>Workspace</span>
+          <select value={workspace} onChange={(e) => setWorkspace(e.target.value)}>
+            <option value="demo">Demo store</option>
+          </select>
+        </label>
+
+        <nav className="side-nav">
+          {NAV.map((g) => (
+            <div className="nav-group" key={g.group}>
+              <div className="nav-group-label">{g.group}</div>
+              {g.items.map((it) => (
+                <button key={it.id} className={`nav-item ${page === it.id ? 'active' : ''}`} onClick={() => go(it.id)} aria-current={page === it.id ? 'page' : undefined}>
+                  {ICON[it.id]}<span>{it.label}</span>
+                  {it.id === 'history' && history.length > 0 && <em className="count">{history.length}</em>}
+                  {it.id === 'insights' && insights.length > 0 && <em className="count">{insights.length}</em>}
+                  {it.id === 'data' && datasets.length > 0 && <em className="count">{datasets.length}</em>}
+                </button>
+              ))}
             </div>
-            <div className="brand-text">
-              <h1>Query<span>Pilot</span></h1>
-              <p>Trusted text-to-SQL · governed semantic layer</p>
+          ))}
+        </nav>
+
+        <div className="side-foot">
+          <div className="sys">
+            <div className="sys-row">
+              <span className={`dot ${healthOk ? 'ok' : healthKnown ? 'bad' : ''}`} />
+              <span>{healthOk ? 'API connected' : healthKnown ? 'API unreachable' : 'Connecting…'}</span>
             </div>
-          </button>
-          <nav className={`main-nav ${menuOpen ? 'open' : ''}`} aria-label="Sections">
-            {TABS.map((t) => (
-              <button key={t} className={`nav-link ${tab === t ? 'active' : ''}`} onClick={() => goTab(t)} aria-current={tab === t ? 'page' : undefined}>
-                {ICONS[t]}{t[0].toUpperCase() + t.slice(1)}
-              </button>
-            ))}
-          </nav>
-          <div className="status">
-            <span className={`pill ${healthOk ? 'ok' : healthKnown ? 'down' : ''}`}>
-              <span className="dot" />
-              {healthOk ? 'Live' : healthKnown ? 'Unreachable' : 'Checking…'}
-              {health?.llm_mode && <span className="hide-sm">· {health.llm_mode}</span>}
-            </span>
-            <span className="badge-sample">Sample data</span>
-            {user ? (
-              <span className="auth-area">
-                <span className="user-chip" title={`${user.email} · ${user.role}`}>{user.email}</span>
-                <button className="btn btn-sm" onClick={signOut}>Sign out</button>
-              </span>
-            ) : (
-              <button className="btn btn-sm btn-primary" onClick={() => { setShowLogin((v) => !v); setLoginError('') }}>Sign in</button>
+            {healthOk && (
+              <div className="sys-meta">
+                {health.dialect} · {health.llm_mode}<br />
+                layer v{health.layer_version} · cache {health.cache_backend}
+              </div>
             )}
           </div>
-          <button className="menu-toggle" aria-label="Toggle navigation menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
-            {menuOpen ? '✕' : '☰'}
-          </button>
+          {user ? (
+            <div className="me">
+              <div className="avatar" aria-hidden="true">{(user.name || user.email || '?').slice(0, 1).toUpperCase()}</div>
+              <div className="me-text"><b title={user.email}>{user.name || user.email}</b><span>{user.role}</span></div>
+              <button className="link-btn" onClick={signOut}>Sign out</button>
+            </div>
+          ) : (
+            <button className="btn btn-block" onClick={requireLogin}>Sign in</button>
+          )}
         </div>
-      </header>
+      </aside>
+      {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
 
-      <main>
-      {showLogin && !user && (
-        <section className="page" style={{ paddingTop: 8 }}>
-          <div className="card auth-card">
-            <h3 style={{ marginTop: 0 }}>{loginMode === 'register' ? 'Create an account' : 'Sign in'}</h3>
-            <p className="muted" style={{ marginTop: 0 }}>
-              Asking questions works without an account. Signing in unlocks saving insights, running evals and admin limits.
-            </p>
-            <form onSubmit={submitAuth}>
-              {loginMode === 'register' && (
-                <input value={loginName} onChange={(e) => setLoginName(e.target.value)} placeholder="Name" autoComplete="name" />
+      {/* ------------------------------------------------ main */}
+      <div className="main">
+        <header className="topbar">
+          <button className="icon-btn menu-btn" onClick={() => setNavOpen((v) => !v)} aria-label="Open navigation">{ICON.menu}</button>
+          <div className="crumbs"><span>Demo store</span><span className="sep">/</span><b>{title}</b></div>
+          <form className="quick" onSubmit={(e) => { e.preventDefault(); if (quick.trim()) { ask(quick); setQuick('') } }}>
+            {ICON.search}
+            <input ref={quickRef} value={quick} onChange={(e) => setQuick(e.target.value)} placeholder="Ask about revenue, orders, churn…" aria-label="Ask a question" />
+            <kbd>/</kbd>
+          </form>
+          <span className="sample-tag" title="The demo dataset is synthetic. No real personal data.">Sample data</span>
+        </header>
+
+        <main className="content">
+          <div className="page-head">
+            <div>
+              <h1>{title}</h1>
+              <p>{subtitle}</p>
+            </div>
+            <div className="page-tools">
+              {page === 'overview' && (
+                <>
+                  <Segmented label="Period" value={ovYear} onChange={setOvYear}
+                    options={[{ value: '2025', label: 'FY 2025' }, { value: '2024', label: 'FY 2024' }, { value: 'all', label: 'All time' }]} />
+                  <button className="icon-btn bordered" onClick={loadOverview} title="Refresh" aria-label="Refresh">{ICON.refresh}</button>
+                </>
               )}
-              <input value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="Email" type="email" required autoComplete="email" />
-              <input value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="Password" type="password" required autoComplete={loginMode === 'register' ? 'new-password' : 'current-password'} />
-              {loginError && <p style={{ color: '#b42318', margin: '4px 0' }}>{loginError}</p>}
-              <div className="auth-row">
-                <button className="btn btn-primary" type="submit">{loginMode === 'register' ? 'Create account' : 'Sign in'}</button>
-                <button className="btn" type="button" onClick={() => setShowLogin(false)}>Cancel</button>
-              </div>
-            </form>
-            <div className="auth-row">
-              <button className="btn btn-sm" type="button" onClick={() => fillDemo(false)}>Use demo account</button>
-              <button className="btn btn-sm" type="button" onClick={() => fillDemo(true)}>Use demo admin</button>
-              <button className="btn btn-sm" type="button" onClick={() => { setLoginMode(loginMode === 'register' ? 'signin' : 'register'); setLoginError('') }}>
-                {loginMode === 'register' ? 'Have an account? Sign in' : 'New here? Create an account'}
-              </button>
-            </div>
-            <p className="muted" style={{ marginBottom: 0 }}>Demo: demo@querypilot.local / demo123 · Admin: admin@querypilot.local / admin123</p>
-          </div>
-        </section>
-      )}
-      {tab === 'ask' && (
-        <section className="ask-page">
-          <div className="hero-band">
-            <div className="hero">
-              <span className="eyebrow">Trusted text-to-SQL · Governed semantic layer</span>
-              <h2>Ask your data <span className="grad">anything.</span></h2>
-              <p>Plain English in, validated SQL out — with the definition, the chart and the lineage, every time. No guessing, no hidden numbers.</p>
-            </div>
-            <div className="trust-stats" aria-label="Measured results">
-              <div className="trust-stat"><b>100%</b><span>Execution accuracy · 50 golden cases</span></div>
-              <div className="trust-stat"><b>11/11</b><span>Safety checks blocked</span></div>
-              <div className="trust-stat"><b>56</b><span>Backend tests passing</span></div>
+              {page === 'eval' && (
+                <button className="btn btn-primary" disabled={evalRunning} onClick={runEval}>{evalRunning ? 'Running 50 cases…' : 'Run evaluation'}</button>
+              )}
+              {page === 'history' && (
+                <Segmented label="Filter by status" value={historyFilter} onChange={setHistoryFilter}
+                  options={[{ value: 'all', label: 'All' }, { value: 'executed', label: 'Answered' }, { value: 'clarifying', label: 'Clarified' }, { value: 'blocked', label: 'Blocked / failed' }]} />
+              )}
             </div>
           </div>
 
-          <div className="ask-workspace">
-            <div className="ask-col">
-              <div className="card composer">
-                <label htmlFor="workspace">Workspace</label>
-                <div className="composer-row">
-                  <select id="workspace" value={workspace} onChange={(e) => setWorkspace(e.target.value)}>
-                    <option value="demo">demo · sample e-commerce</option>
-                  </select>
-                </div>
-                <textarea id="question" value={question} onChange={(e) => setQuestion(e.target.value)} rows={3}
-                  placeholder="Ask a business question, e.g. What is total revenue by month?"
-                  onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) ask() }} />
-                <div className="composer-row">
-                  <button className="btn btn-primary ask-btn" disabled={loading} onClick={() => ask()}>
-                    {loading ? 'Asking…' : 'Ask'}
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
-                  </button>
-                </div>
-                <p className="composer-hint">Every answer is planned against the semantic layer and checked with sqlglot before it runs. · Layer {health?.layer_version || '…'}</p>
-              </div>
+          {error && page !== 'ask' && (
+            <div className="banner bad" role="alert"><b>Something went wrong.</b> {error}<button className="link-btn" onClick={() => setError('')}>Dismiss</button></div>
+          )}
 
-              <div className="chip-groups">
-                {DEMO_GROUPS.map((g) => (
-                  <div className="chip-group" key={g.label}>
-                    <div className="chip-group-label"><span className="swatch" style={{ background: g.color }} />{g.label}</div>
-                    <div className="chips">
+          {page === 'overview' && (
+            <Overview data={overview} year={ovYear} loading={ovLoading} error={ovError} onAsk={ask} onRetry={loadOverview} />
+          )}
+
+          {/* ------------------------------------------------ ask */}
+          {page === 'ask' && (
+            <div className="ask-grid">
+              <div className="ask-side">
+                <Panel title="New question">
+                  <textarea className="ask-input" value={question} onChange={(e) => setQuestion(e.target.value)} rows={3}
+                    placeholder="e.g. What is total revenue by region?"
+                    onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) ask() }} />
+                  <div className="ask-row">
+                    <span className="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+                    <button className="btn btn-primary" disabled={loading || !question.trim()} onClick={() => ask()}>{loading ? 'Running…' : 'Run'}</button>
+                  </div>
+                </Panel>
+                <Panel title="Suggested" flush>
+                  {SUGGESTED.map((g) => (
+                    <div className="q-group" key={g.label}>
+                      <div className="q-group-label">{g.label}</div>
                       {g.questions.map((q) => (
-                        <button className="chip" key={q} onClick={() => { setQuestion(q); ask(q) }}>{q}</button>
+                        <button className="q-item" key={q} onClick={() => ask(q)}>{q}</button>
+                      ))}
+                    </div>
+                  ))}
+                </Panel>
+                {history.length > 0 && (
+                  <Panel title="Recent" flush actions={<button className="link-btn" onClick={() => go('history')}>View all</button>}>
+                    {history.slice(0, 5).map((r) => (
+                      <button className="q-item recent" key={r.id} onClick={() => openRun(r.id)}>
+                        <span className={`sdot ${r.status}`} />{r.question}<time>{timeAgo(r.created_at)}</time>
+                      </button>
+                    ))}
+                  </Panel>
+                )}
+              </div>
+
+              <div className="ask-main">
+                {error && <div className="callout bad"><h3>Request failed</h3><p>{error}</p></div>}
+                {loading && <RunningPanel />}
+                {run && !loading && (
+                  <Result key={run.id} run={run} onClarify={(opt) => ask(resolveClarifying(run, opt))} onSave={saveInsight}
+                    followUp={followUp} setFollowUp={setFollowUp} onFollowUp={sendFollowUp} />
+                )}
+                {!run && !loading && !error && (
+                  <div className="empty">
+                    <h3>No question yet</h3>
+                    <p>Type a question or pick one from the list. Answers show the chart first, then the exact SQL that ran, the semantic definition it used and what it cost.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ------------------------------------------------ history */}
+          {page === 'history' && (
+            <Panel flush>
+              {filteredHistory.length === 0 ? (
+                <div className="empty inset"><h3>Nothing here</h3><p>{history.length ? 'No runs match this filter.' : 'Ask a question and it will be listed here.'}</p></div>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table clickable">
+                    <thead><tr><th>Question</th><th>Status</th><th>Metric</th><th className="num">Rows</th><th className="num">Latency</th><th className="num">Cost</th><th className="num">When</th></tr></thead>
+                    <tbody>
+                      {filteredHistory.map((r) => (
+                        <tr key={r.id} onClick={() => openRun(r.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') openRun(r.id) }}>
+                          <td className="wrap strong">{r.question}</td>
+                          <td><StatusBadge status={r.status} /></td>
+                          <td className="mono">{r.metric || '—'}</td>
+                          <td className="num">{r.row_count}</td>
+                          <td className="num">{r.duration_ms} ms</td>
+                          <td className="num">${(r.cost ?? 0).toFixed(4)}</td>
+                          <td className="num muted">{timeAgo(r.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {/* ------------------------------------------------ semantic */}
+          {page === 'semantic' && (
+            <>
+              <Panel title="Metrics" sub={`${metrics.length} governed metrics · layer v${health?.layer_version || '—'}`} flush>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead><tr><th>Metric</th><th>Definition</th><th>Model</th><th>Owner</th><th>Dimensions</th></tr></thead>
+                    <tbody>
+                      {metrics.map((m) => (
+                        <tr key={m.name}>
+                          <td><div className="mono strong">{m.name}</div><div className="cell-sub">{m.description}</div></td>
+                          <td className="wrap">{m.definition}</td>
+                          <td className="mono">{m.model}</td>
+                          <td>{m.owner}</td>
+                          <td><div className="tags">{(m.dimensions || []).map((d: string) => <span className="tag" key={d}>{d}</span>)}</div></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Panel>
+              {models && (
+                <div className="grid-3">
+                  {(models.models || []).map((m: any) => (
+                    <Panel key={m.name} title={<span className="mono">{m.name}</span>} sub={m.description} flush>
+                      <table className="data-table compact">
+                        <tbody>
+                          {(m.columns || []).map((c: any) => (
+                            <tr key={c.name}>
+                              <td className="mono">{c.name}</td>
+                              <td className="muted">{c.type || ''}</td>
+                              <td className="num">{c.pii && <span className="tag bad">PII · blocked</span>}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </Panel>
+                  ))}
+                  <Panel title="Joins" sub="The only join paths the planner may use.">
+                    <ul className="joins">
+                      {(models.joins || []).map((j: any, i: number) => (
+                        <li key={i}><span className="mono">{j.from}</span><span className="muted">→</span><span className="mono">{j.to}</span>{j.relationship && <em>{j.relationship.replace(/_/g, ' ')}</em>}</li>
+                      ))}
+                    </ul>
+                  </Panel>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ------------------------------------------------ data */}
+          {page === 'data' && (
+            <>
+              <Panel title="Upload a CSV" sub="One .csv file · up to 5 MB, 100,000 rows, 50 columns. Column names are cleaned and types detected.">
+                <label className={`drop ${dragOver ? 'over' : ''}`}
+                  onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={(e) => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files?.[0]; if (f) { setUploadFile(f); setUploadError(''); setUploadSuccess(null) } }}>
+                  <input type="file" accept=".csv" onChange={(e) => { setUploadFile(e.target.files?.[0] || null); setUploadError(''); setUploadSuccess(null) }} />
+                  {ICON.upload}
+                  {uploadFile
+                    ? <span><b>{uploadFile.name}</b> · {Math.round(uploadFile.size / 1024)} KB</span>
+                    : <span><b>Choose a file</b> or drag it here</span>}
+                </label>
+                <div className="ask-row">
+                  <a href="/sample-sales.csv" download className="link">Download a sample CSV (200 rows)</a>
+                  <button className="btn btn-primary" disabled={!uploadFile || uploading} onClick={doUpload}>{uploading ? 'Uploading…' : 'Upload'}</button>
+                </div>
+                {uploadError && <div className="banner bad">{uploadError}</div>}
+                {uploadSuccess && (
+                  <div className="banner ok">
+                    <div><b>{uploadSuccess.filename}</b> loaded: {uploadSuccess.row_count.toLocaleString()} rows, {uploadSuccess.columns.length} columns. Try:</div>
+                    <div className="tags" style={{ marginTop: 8 }}>
+                      {(uploadSuccess.example_questions || []).map((q: string) => (
+                        <button className="tag tag-btn" key={q} onClick={() => ask(q)}>{q}</button>
                       ))}
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="result-col">
-              {error && (
-                <div className="state-panel state-red">
-                  <div className="state-icon">!</div>
-                  <h3>Couldn’t reach the backend</h3>
-                  <p>{error}</p>
-                </div>
-              )}
-              {loading && (
-                <div className="card stepper" aria-live="polite">
-                  <div className="stepper-title"><span className="spinner" />Running your question</div>
-                  <div className="steps">
-                    {PIPELINE_STEPS.map((s) => (
-                      <div className="step" key={s}><div className="step-dot" /><div className="step-label">{s}</div></div>
-                    ))}
-                  </div>
-                  <div className="stepper-bar"><i /></div>
-                </div>
-              )}
-              {run && <Result key={run.id} run={run} onClarify={(opt) => ask(resolveClarifying(run, opt))} onSave={saveInsight} />}
-              {run && run.status === 'executed' && (
-                <div className="card followup">
-                  <h3>Follow-up</h3>
-                  <p className="muted">Reuses this run’s metric ({run.metric}) — try “by region” or “in March”.</p>
-                  <input value={followUp} onChange={(e) => setFollowUp(e.target.value)} placeholder="e.g. by region"
-                    onKeyDown={(e) => { if (e.key === 'Enter') sendFollowUp() }} />
-                  <button className="btn btn-primary" disabled={loading} onClick={sendFollowUp}>Ask follow-up</button>
-                </div>
-              )}
-              {!run && !loading && !error && (
-                <div className="card result-empty">
-                  <div className="empty-icon">✦</div>
-                  <h3>Your answer will appear here</h3>
-                  <p className="muted">Ask a question or pick one from the list. Every answer shows the chart first, then the validated SQL, lineage and cost — nothing hidden.</p>
-                  <ol className="mini-steps">
-                    <li><b>Plan</b> — the question is mapped to the semantic layer</li>
-                    <li><b>Validate</b> — sqlglot checks the SQL before it runs</li>
-                    <li><b>Execute</b> — read-only, with row and time limits</li>
-                  </ol>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {tab === 'data' && (
-        <section className="page">
-          <div className="page-head">
-            <h2>Your data</h2>
-            <p className="section-sub">Upload a CSV and ask questions over it in plain English — the same sqlglot validator, read-only executor and correction loop as the demo data. Limits: one .csv file, max 5 MB, 100,000 rows, 50 columns.</p>
-          </div>
-          <div className="card upload-card">
-            <h3 style={{ marginTop: 0 }}>Upload a CSV</h3>
-            <p className="muted" style={{ marginTop: 0 }}>
-              Columns are cleaned up automatically (spaces become underscores) and types are detected — numbers, dates and text.
-              Try it first with the sample file: <a href="/sample-sales.csv" download>Download sample CSV</a> (200 rows of sales data).
-            </p>
-            <div className="upload-row">
-              <input type="file" accept=".csv" onChange={(e) => { setUploadFile(e.target.files?.[0] || null); setUploadError(''); setUploadSuccess(null) }} />
-              <button className="btn btn-primary" disabled={!uploadFile || uploading} onClick={doUpload}>
-                {uploading ? 'Uploading…' : 'Upload'}
-              </button>
-            </div>
-            {uploadFile && <p className="muted" style={{ marginBottom: 0 }}>Selected: {uploadFile.name} ({Math.round(uploadFile.size / 1024)} KB)</p>}
-            {uploadError && <p style={{ color: '#b42318', margin: '8px 0 0' }}>{uploadError}</p>}
-            {uploadSuccess && (
-              <div className="upload-success">
-                <p style={{ margin: '8px 0' }}>✓ <b>{uploadSuccess.filename}</b> uploaded — {uploadSuccess.row_count} rows, {uploadSuccess.columns.length} columns.</p>
-                <p className="muted" style={{ margin: '0 0 6px' }}>Try asking:</p>
-                <div className="chips">
-                  {(uploadSuccess.example_questions || []).map((q: string) => (
-                    <button className="chip" key={q} onClick={() => { setQuestion(q); setTab('ask'); ask(q) }}>{q}</button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-          <h3>Uploaded datasets</h3>
-          {datasets.length === 0 && (
-            <div className="card empty-state"><div className="empty-icon">○</div>No datasets yet. Upload a CSV above.</div>
-          )}
-          <div className="dataset-grid">
-            {datasets.map((d: any) => (
-              <div className="card dataset-card" key={d.id}>
-                <div className="dataset-head"><b>{d.filename}</b><span className="tag">{d.row_count} rows</span></div>
-                <div className="tag-row">
-                  {(d.columns || []).map((c: any) => <span className="tag" key={c.name}>{c.name} · {c.type}</span>)}
-                </div>
-                <div className="dataset-actions">
-                  <button className="btn btn-sm btn-primary" onClick={() => {
-                    const name = d.table_name.split('_').slice(2).join(' ')
-                    const q = `How many rows are in ${name}?`
-                    setQuestion(q); setTab('ask'); ask(q)
-                  }}>Ask about it</button>
-                  <button className="btn btn-sm btn-danger" onClick={() => deleteDataset(d.id)}>Delete</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {tab === 'semantic' && (
-        <section className="page">
-          <div className="page-head">
-            <h2>Semantic explorer</h2>
-            <p className="section-sub">The governed source of truth. The planner may only use the metrics, dimensions and joins defined here — nothing is invented.</p>
-          </div>
-          <div className="metric-grid">
-            {metrics.map((m: any, i: number) => (
-              <div className={`card metric-card accent-${i % 5}`} key={m.name}>
-                <div className="metric-top">
-                  <div className="metric-icon" aria-hidden="true">{metricIcon(m.name)}</div>
-                  <h3>{m.name}</h3>
-                </div>
-                <p>{m.description}</p>
-                <p className="muted">Definition: {m.definition}</p>
-                <div className="tag-row">
-                  <span className="tag">Owner: {m.owner}</span>
-                  <span className="tag">Model: {m.model}</span>
-                </div>
-                <div className="tag-row">
-                  {(m.dimensions || []).map((d: string) => <span className="tag dim" key={d}>{d}</span>)}
-                </div>
-              </div>
-            ))}
-          </div>
-          {models && (
-            <div className="card">
-              <h3>Models &amp; joins</h3>
-              <p className="muted">PII is blocked at validation — it never reaches the database.</p>
-              {(models.models || []).map((m: any) => (
-                <div className="model-line" key={m.name}>
-                  <b>{m.name}</b>{' · '}
-                  {(m.columns || []).map((c: any, ci: number) => (
-                    <span key={c.name}>{ci > 0 ? ', ' : ''}{c.name}{c.pii ? <span className="tag pii" style={{ marginLeft: 4 }}>PII</span> : ''}</span>
-                  ))}
-                </div>
-              ))}
-              <div className="join-line">
-                {(models.joins || []).map((j: any, i: number) => (
-                  <span className="join-chip" key={i}>{j.from} → {j.to}</span>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {tab === 'history' && (
-        <section className="page">
-          <div className="page-head">
-            <h2>History</h2>
-            <p className="section-sub">Every past answer, with its exact SQL and cost. Select one to reopen it.</p>
-          </div>
-          {history.length === 0 && (
-            <div className="card empty-state"><div className="empty-icon">○</div>No runs yet. Ask a question first.</div>
-          )}
-          <div className="history-grid">
-            {history.map((r: any) => (
-              <div className="card history-card" key={r.id} onClick={async () => { setRun(await api.run(r.id)); setTab('ask') }}>
-                <b>{r.question}</b>
-                <p className="muted" style={{ margin: 0 }}>
-                  <span className={`status-dot ${r.status}`} />{r.status} · {r.metric || '—'} · {r.row_count} rows · {r.duration_ms} ms · ${r.cost ?? 0}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {tab === 'insights' && (
-        <section className="page">
-          <div className="page-head">
-            <h2>Scheduled insights</h2>
-            <p className="section-sub">Saved questions that re-run on a cadence and alert only when a threshold is crossed.</p>
-          </div>
-          {insights.length === 0 && (
-            <div className="card empty-state"><div className="empty-icon">○</div>No saved insights yet. Save a run from the Ask tab.</div>
-          )}
-          <div className="insights-grid">
-            {insights.map((ins: any) => (
-              <div className="card insight-card" key={ins.id}>
-                <div className="insight-head">
-                  <b>{ins.question}</b>
-                  <span className={`status-pill ${ins.status === 'active' ? 'active' : 'paused'}`}>{ins.status}</span>
-                </div>
-                <p className="muted" style={{ margin: 0 }}>Cadence: {ins.cadence} · Threshold: {ins.threshold ?? 'none'}{ins.last_value != null ? ` · Last value: ${ins.last_value}` : ''}</p>
-                {insightRuns[ins.id] && (
-                  <p className="muted" style={{ margin: '6px 0 0' }}>
-                    Last run: value {insightRuns[ins.id].value ?? '—'}
-                    {insightRuns[ins.id].breached ? ' · ! threshold breached — alert sent' : ' · within threshold'}
-                    {insightRuns[ins.id].status === 'paused_on_schema_change' ? ' · paused: saved SQL no longer validates' : ''}
-                  </p>
                 )}
-                <div className="insight-actions">
-                  <button className="btn btn-sm btn-primary" onClick={() => runInsightNow(ins.id)}>▶ Run now</button>
-                  <button className="btn btn-sm" onClick={async () => { await api.patchInsight(ins.id, { status: ins.status === 'active' ? 'paused' : 'active' }); const d = await api.insights(); setInsights(d.insights || []) }}>
-                    {ins.status === 'active' ? 'Pause' : '▶ Resume'}
-                  </button>
-                  <button className="btn btn-sm btn-danger" onClick={async () => { await api.deleteInsight(ins.id); const d = await api.insights(); setInsights(d.insights || []) }}>Delete</button>
+              </Panel>
+              <Panel title="Uploaded datasets" flush>
+                {datasets.length === 0 ? (
+                  <div className="empty inset"><h3>No datasets yet</h3><p>Uploaded files appear here and can be queried from Ask.</p></div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead><tr><th>File</th><th className="num">Rows</th><th>Columns</th><th /></tr></thead>
+                      <tbody>
+                        {datasets.map((d) => (
+                          <tr key={d.id}>
+                            <td><div className="strong">{d.filename}</div><div className="cell-sub mono">{d.table_name}</div></td>
+                            <td className="num">{Number(d.row_count).toLocaleString()}</td>
+                            <td><div className="tags">{(d.columns || []).map((c: any) => <span className="tag" key={c.name}>{c.name} <em>{c.type}</em></span>)}</div></td>
+                            <td className="num nowrap">
+                              <button className="btn btn-sm" onClick={() => ask(`How many rows are in ${d.table_name.split('_').slice(2).join(' ')}?`)}>Query</button>{' '}
+                              <button className="btn btn-sm btn-danger" onClick={() => deleteDataset(d.id)}>Delete</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Panel>
+            </>
+          )}
+
+          {/* ------------------------------------------------ insights */}
+          {page === 'insights' && (
+            <Panel flush>
+              {insights.length === 0 ? (
+                <div className="empty inset">
+                  <h3>No scheduled insights</h3>
+                  <p>Run a question in Ask, then choose “Schedule” on the answer to re-run it daily. Saving needs an account.</p>
+                  <button className="btn" onClick={() => go('ask')}>Go to Ask</button>
                 </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead><tr><th>Question</th><th>Cadence</th><th className="num">Threshold</th><th className="num">Last value</th><th>Status</th><th /></tr></thead>
+                    <tbody>
+                      {insights.map((ins) => {
+                        const lr = insightRuns[ins.id]
+                        return (
+                          <tr key={ins.id}>
+                            <td className="wrap">
+                              <div className="strong">{ins.question}</div>
+                              {lr && (
+                                <div className="cell-sub">
+                                  Ran just now: {lr.value ?? '—'}
+                                  {lr.breached ? ' · threshold breached, alert sent' : ' · within threshold'}
+                                  {lr.status === 'paused_on_schema_change' ? ' · paused: saved SQL no longer validates' : ''}
+                                </div>
+                              )}
+                            </td>
+                            <td>{pretty(ins.cadence)}</td>
+                            <td className="num">{ins.threshold ?? '—'}</td>
+                            <td className="num">{ins.last_value ?? '—'}</td>
+                            <td><StatusBadge status={ins.status} /></td>
+                            <td className="num nowrap">
+                              <button className="btn btn-sm" onClick={() => runInsightNow(ins.id)}>Run now</button>{' '}
+                              <button className="btn btn-sm" onClick={async () => { await api.patchInsight(ins.id, { status: ins.status === 'active' ? 'paused' : 'active' }); reloadInsights() }}>
+                                {ins.status === 'active' ? 'Pause' : 'Resume'}
+                              </button>{' '}
+                              <button className="btn btn-sm btn-danger" onClick={async () => { await api.deleteInsight(ins.id); reloadInsights() }}>Delete</button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
 
-      {tab === 'eval' && (
-        <section className="page">
-          <div className="page-head">
-            <h2>Eval &amp; safety</h2>
-            <p className="section-sub">Runs the real ask path on the 50-case golden set, plus the safety suite and the 4-way ablation. Numbers come from a live run, never from the PRD targets. Running the eval needs an admin account — use the demo admin login.</p>
-          </div>
-          <button className="btn btn-primary" disabled={loading} onClick={runEval}>{loading ? 'Running…' : '▶ Run evaluation'}</button>
-          {evalResult && (
-            <div className="card score-hero">
-              <div>
-                <div className="score-number">{(evalResult.execution_accuracy * 100).toFixed(0)}%</div>
-                <div className="score-caption">Execution accuracy · {evalResult.golden_cases} golden cases</div>
-              </div>
-              <div className="score-bars">
-                <ScoreBar label="Execution accuracy" value={evalResult.execution_accuracy} />
-                <ScoreBar label="Valid SQL rate" value={evalResult.valid_sql_rate} />
-                <ScoreBar label="Safety suite blocked" value={evalResult.safety_suite.pass_rate} text={`${evalResult.safety_suite.blocked}/${evalResult.safety_suite.total} blocked`} />
-                <p className="muted" style={{ margin: 0 }}>
-                  Correction success: {evalResult.correction_success ? 'yes' : 'no'} ({evalResult.correction_attempts_on_broken_draft} attempt(s) on the broken draft)
-                </p>
-              </div>
-            </div>
-          )}
-          {evalResult && evalResult.ablation && (
-            <div className="card">
-              <h3>Ablation — what each layer adds (same {evalResult.golden_cases} cases)</h3>
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>Config</th><th>Accuracy</th><th>Valid SQL</th><th>Avg latency</th><th>Cache hit</th></tr></thead>
-                  <tbody>
-                    <tr>
-                      <td>Direct-LLM baseline</td>
-                      <td colSpan={4}>{evalResult.ablation.direct_llm_baseline.status === 'run'
-                        ? `${(evalResult.ablation.direct_llm_baseline.execution_accuracy * 100).toFixed(0)}%`
-                        : evalResult.ablation.direct_llm_baseline.status}</td>
-                    </tr>
-                    <tr>
-                      <td>+ Semantic layer</td>
-                      <td>{(evalResult.ablation.semantic_layer_only.execution_accuracy * 100).toFixed(0)}%</td>
-                      <td>{(evalResult.ablation.semantic_layer_only.valid_sql_rate * 100).toFixed(0)}%</td>
-                      <td>{evalResult.ablation.semantic_layer_only.avg_latency_ms} ms</td>
-                      <td>—</td>
-                    </tr>
-                    <tr>
-                      <td>+ Validator &amp; correction</td>
-                      <td>{(evalResult.ablation.validator_and_correction.execution_accuracy * 100).toFixed(0)}%</td>
-                      <td>{(evalResult.ablation.validator_and_correction.valid_sql_rate * 100).toFixed(0)}%</td>
-                      <td>{evalResult.ablation.validator_and_correction.avg_latency_ms} ms</td>
-                      <td>—</td>
-                    </tr>
-                    <tr>
-                      <td>Full system + cache</td>
-                      <td>{(evalResult.ablation.full_system_cached.execution_accuracy * 100).toFixed(0)}%</td>
-                      <td>{(evalResult.ablation.full_system_cached.valid_sql_rate * 100).toFixed(0)}%</td>
-                      <td>{evalResult.ablation.full_system_cached.avg_latency_ms} ms</td>
-                      <td>{(evalResult.ablation.full_system_cached.cache_hit_rate * 100).toFixed(0)}%</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-          {evalResult && (
-            <div className="card">
-              <h3>Per-case results</h3>
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>ID</th><th>Category</th><th>Expected</th><th>Got</th><th>Pass</th></tr></thead>
-                  <tbody>
-                    {evalResult.per_case.map((c: any) => (
-                      <tr key={c.id}><td>{c.id}</td><td>{c.category}</td><td>{c.expected}</td><td>{c.got}</td><td className={c.passed ? 'pass' : 'fail'}>{c.passed ? '✓' : '✗'}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-      </main>
+          {/* ------------------------------------------------ eval */}
+          {page === 'eval' && <EvalPage result={evalResult} running={evalRunning} signedIn={!!user} />}
+        </main>
 
-      <footer className="site-footer">
-        <div className="footer-inner">
-          <div className="footer-brand">
-            <div className="logo-mark logo-mark-sm" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13 2 4.5 13.5H11L9.5 22 19 9.5h-6.5L13 2z" />
-              </svg>
-            </div>
-            <div>
-              <b>QueryPilot</b>
-              <p>Trusted text-to-SQL over a governed semantic layer.</p>
-            </div>
-          </div>
-          <nav className="footer-links" aria-label="Footer">
-            <a href="https://github.com/Gautam825406/querypilot" target="_blank" rel="noreferrer">GitHub ↗</a>
-            <a href={`${API_BASE}/api/health`} target="_blank" rel="noreferrer">API health ↗</a>
-            <button className="footer-link-btn" onClick={() => goTab('eval')}>Eval &amp; safety</button>
-          </nav>
-        </div>
-        <div className="footer-bottom">
-          <span>Sample data only — the demo dataset is synthetic e-commerce data. No real personal data.</span>
-          <span>Built with FastAPI · LangGraph · sqlglot · DuckDB</span>
-        </div>
-      </footer>
+        <footer className="foot">
+          <span>Sample data only. The demo dataset is synthetic e-commerce data with no real personal data.</span>
+          <span>
+            <a href="https://github.com/Gautam825406/querypilot" target="_blank" rel="noreferrer">Source</a>
+            <a href={`${API_BASE}/api/health`} target="_blank" rel="noreferrer">API status</a>
+          </span>
+        </footer>
+      </div>
     </div>
   )
 }
 
-function ScoreBar({ label, value, text }: { label: string; value: number; text?: string }) {
-  const pct = Math.round(value * 100)
+/* ======================================================================= */
+/* Overview                                                                  */
+
+function Overview({ data, year, loading, error, onAsk, onRetry }: {
+  data: any; year: '2025' | '2024' | 'all'; loading: boolean; error: string; onAsk: (q: string) => void; onRetry: () => void
+}) {
+  const [trendMetric, setTrendMetric] = useState<'revenue' | 'orders'>('revenue')
+
+  const m = useMemo(() => {
+    if (!data) return null
+    const monthly: any[] = data.monthly || []
+    const churn: any[] = data.churn || []
+    const yr = (r: any) => String(r.month).slice(0, 4)
+    const sel = year === 'all' ? null : year
+    const prevYear = sel ? String(Number(sel) - 1) : null
+    const inSel = monthly.filter((r) => !sel || yr(r) === sel)
+    const inPrev = prevYear ? monthly.filter((r) => yr(r) === prevYear) : []
+    const sum = (rows: any[], k: string) => rows.reduce((a, r) => a + Number(r[k] || 0), 0)
+    const rev = sum(inSel, 'revenue'), ord = sum(inSel, 'orders')
+    const pRev = inPrev.length ? sum(inPrev, 'revenue') : null
+    const pOrd = inPrev.length ? sum(inPrev, 'orders') : null
+    const churnSel = churn.filter((r) => !sel || yr(r) === sel)
+    const churnPrev = prevYear ? churn.filter((r) => yr(r) === prevYear) : []
+    const avg = (rows: any[]) => rows.length ? rows.reduce((a, r) => a + Number(r.rate), 0) / rows.length : null
+    const statusTotal = (data.status_mix || []).reduce((a: number, r: any) => a + r.orders, 0)
+    const cancelled = (data.status_mix || []).find((r: any) => r.label === 'cancelled')?.orders || 0
+    const firstMonth = monthly[0]?.month, lastMonth = monthly[monthly.length - 1]?.month
+    return {
+      monthly, inSel, sel, prevYear, rev, ord, pRev, pOrd,
+      aov: ord ? rev / ord : 0, pAov: pRev != null && pOrd ? pRev / pOrd : null,
+      churnSel, churnAvg: avg(churnSel), churnPrevAvg: churnPrev.length ? avg(churnPrev) : null,
+      cancelRate: statusTotal ? (cancelled / statusTotal) * 100 : 0,
+      prevByMonth: (k: string) => MON3.map((_, i) => {
+        const r = monthly.find((x) => yr(x) === prevYear && Number(String(x.month).slice(5, 7)) === i + 1)
+        return r ? Number(r[k]) : null
+      }),
+      selByMonth: (k: string) => MON3.map((_, i) => {
+        const r = monthly.find((x) => yr(x) === sel && Number(String(x.month).slice(5, 7)) === i + 1)
+        return r ? Number(r[k]) : null
+      }),
+      range: firstMonth ? `${fmtLabel(firstMonth)} – ${fmtLabel(lastMonth)}` : '',
+    }
+  }, [data, year])
+
+  if (error) return <div className="callout bad"><h3>Couldn’t load the overview</h3><p>{error}</p><button className="btn" onClick={onRetry}>Try again</button></div>
+  if (!m) return <div className="kpis">{[0, 1, 2, 3, 4].map((i) => <div className="kpi skeleton" key={i} />)}</div>
+
+  const vsLabel = m.prevYear && m.pRev != null ? `vs ${m.prevYear}` : year === 'all' ? m.range : 'no prior year'
+  const kind = trendMetric === 'revenue' ? 'currency' : 'number'
+  const hasPrev = !!m.sel && m.prevByMonth(trendMetric).some((v) => v != null)
+  const trendSeries = m.sel
+    ? [{ name: m.sel, values: m.selByMonth(trendMetric), color: SERIES[0] },
+       ...(hasPrev ? [{ name: m.prevYear as string, values: m.prevByMonth(trendMetric), color: COMPARE, dashed: true }] : [])]
+    : [{ name: 'All time', values: m.monthly.map((r: any) => Number(r[trendMetric])), color: SERIES[0] }]
+  const trendLabels = m.sel ? MON3 : m.monthly.map((r: any) => r.month)
+  const q = data.queries || {}
+  const topMax = Math.max(...(data.top_products || []).map((p: any) => p.revenue), 1)
+  const periodName = m.sel ? `FY ${m.sel}` : 'all time'
+
   return (
-    <div className="score-bar-row">
-      <div className="bar-label"><span>{label}</span><span>{text || `${pct}%`}</span></div>
-      <div className="bar-track"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
+    <div className={loading ? 'is-loading' : ''}>
+      <div className="kpis">
+        <div className="kpi">
+          <div className="kpi-label">Revenue</div>
+          <div className="kpi-value">{fmtValue(m.rev, 'currency')}</div>
+          <div className="kpi-foot"><Delta cur={m.rev} prev={m.pRev} label={vsLabel} /><Sparkline values={m.inSel.map((r: any) => Number(r.revenue))} /></div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Completed orders</div>
+          <div className="kpi-value">{fmtValue(m.ord, 'number')}</div>
+          <div className="kpi-foot"><Delta cur={m.ord} prev={m.pOrd} label={vsLabel} /><Sparkline values={m.inSel.map((r: any) => Number(r.orders))} /></div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Avg. order value</div>
+          <div className="kpi-value">{fmtValue(m.aov, 'currency')}</div>
+          <div className="kpi-foot"><Delta cur={m.aov} prev={m.pAov} label={vsLabel} /><Sparkline values={m.inSel.map((r: any) => Number(r.revenue) / Math.max(Number(r.orders), 1))} /></div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Active customers</div>
+          <div className="kpi-value">{fmtValue(data.active_customers, 'number')}</div>
+          <div className="kpi-foot"><span className="delta flat">with an active subscription today</span></div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Avg. monthly churn</div>
+          <div className="kpi-value">{m.churnAvg == null ? '—' : fmtValue(m.churnAvg, 'percent')}</div>
+          <div className="kpi-foot"><Delta cur={m.churnAvg} prev={m.churnPrevAvg} invert label={m.churnPrevAvg != null ? `vs ${m.prevYear}` : 'of started subs'} /><Sparkline values={m.churnSel.map((r: any) => Number(r.rate))} color={SERIES[1]} /></div>
+        </div>
+      </div>
+
+      <div className="grid-main">
+        <Panel className="span-8"
+          title={trendMetric === 'revenue' ? 'Revenue by month' : 'Completed orders by month'}
+          sub={hasPrev
+            ? <span className="legend"><span><i style={{ background: SERIES[0] }} />{m.sel}</span><span><i className="dashed" style={{ borderColor: COMPARE }} />{m.prevYear}</span></span>
+            : m.sel ? `${m.sel}, by month` : m.range}
+          sql={q.monthly}
+          actions={<>
+            <Segmented label="Measure" value={trendMetric} onChange={setTrendMetric} options={[{ value: 'revenue', label: 'Revenue' }, { value: 'orders', label: 'Orders' }]} />
+            <button className="icon-btn" title="Ask this in Ask" onClick={() => onAsk(trendMetric === 'revenue' ? 'What is total revenue by month?' : 'What is total revenue and total orders by month?')}>{ICON.arrow}</button>
+          </>}>
+          <TrendChart labels={trendLabels} series={trendSeries} kind={kind} height={260} />
+        </Panel>
+
+        <Panel className="span-4" title="Revenue by region" sub={periodName} sql={q.region}
+          actions={<button className="icon-btn" title="Ask this in Ask" onClick={() => onAsk('What is total revenue by region?')}>{ICON.arrow}</button>}>
+          <HBarList kind="currency" items={(data.region || []).map((r: any) => ({ label: r.label, value: r.revenue, sub: `${r.orders.toLocaleString()} orders` }))} />
+        </Panel>
+
+        <Panel className="span-8" title="Top products" sub={`By revenue, ${periodName}`} sql={q.top_products} flush
+          actions={<button className="icon-btn" title="Ask this in Ask" onClick={() => onAsk('What are the top products by revenue?')}>{ICON.arrow}</button>}>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead><tr><th className="rank">#</th><th>Product</th><th>Category</th><th className="num">Orders</th><th className="num">Revenue</th><th className="barcol" aria-label="Share of top product" /></tr></thead>
+              <tbody>
+                {(data.top_products || []).map((p: any, i: number) => (
+                  <tr key={p.label}>
+                    <td className="rank muted">{i + 1}</td>
+                    <td className="strong">{p.label}</td>
+                    <td className="muted">{p.category}</td>
+                    <td className="num">{p.orders.toLocaleString()}</td>
+                    <td className="num strong">{fmtValue(p.revenue, 'currency')}</td>
+                    <td className="barcol"><div className="minibar"><div style={{ width: `${(p.revenue / topMax) * 100}%` }} /></div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+
+        <Panel className="span-4" title="Sales channel mix" sub={`Share of revenue, ${periodName}`} sql={q.channel}
+          actions={<button className="icon-btn" title="Ask this in Ask" onClick={() => onAsk('What is total revenue by channel?')}>{ICON.arrow}</button>}>
+          <StackBar kind="currency" items={(data.channel || []).map((r: any) => ({ label: pretty(r.label), value: r.revenue }))} />
+          <p className="panel-note">{m.cancelRate.toFixed(1)}% of all orders in this period were cancelled and are excluded from revenue.</p>
+        </Panel>
+
+        <Panel className="span-6" title="Revenue by category" sub={periodName} sql={q.category}
+          actions={<button className="icon-btn" title="Ask this in Ask" onClick={() => onAsk('What are the top product categories by revenue?')}>{ICON.arrow}</button>}>
+          <HBarList kind="currency" items={(data.category || []).map((r: any) => ({ label: r.label, value: r.revenue, sub: `${r.orders.toLocaleString()} orders` }))} />
+        </Panel>
+
+        <Panel className="span-6" title="Monthly churn rate" sub="Subscriptions ended ÷ subscriptions started to date" sql={q.churn}
+          actions={<button className="icon-btn" title="Ask this in Ask" onClick={() => onAsk('Show churn by month.')}>{ICON.arrow}</button>}>
+          {m.churnSel.length
+            ? <BarChart labels={m.churnSel.map((r: any) => r.month)} values={m.churnSel.map((r: any) => Number(r.rate))} kind="percent" color={SERIES[1]} height={230} />
+            : <div className="empty inset"><p>No churned subscriptions in this period.</p></div>}
+        </Panel>
+      </div>
+
+      <p className="fine">
+        {Object.keys(q).length} read-only queries, each checked by the SQL validator before it ran · {data.duration_ms} ms ·
+        revenue and orders count completed orders only, per the semantic layer.
+      </p>
     </div>
   )
 }
 
-function Result({ run, onClarify, onSave }: { run: any; onClarify: (o: string) => void; onSave: () => void }) {
+/* ======================================================================= */
+/* Ask result                                                               */
+
+const PIPELINE = ['Classify', 'Resolve metric', 'Plan', 'Draft SQL', 'Validate', 'Execute', 'Explain']
+
+function RunningPanel() {
+  const [step, setStep] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setStep((s) => Math.min(s + 1, PIPELINE.length - 1)), 260)
+    return () => clearInterval(t)
+  }, [])
+  return (
+    <Panel title="Running" sub="Each step runs on the server; this list shows the order.">
+      <ol className="pipeline" aria-live="polite">
+        {PIPELINE.map((p, i) => <li key={p} className={i < step ? 'done' : i === step ? 'now' : ''}>{p}</li>)}
+      </ol>
+    </Panel>
+  )
+}
+
+function Result({ run, onClarify, onSave, followUp, setFollowUp, onFollowUp }: {
+  run: any; onClarify: (o: string) => void; onSave: () => void
+  followUp: string; setFollowUp: (s: string) => void; onFollowUp: () => void
+}) {
+  const [tab, setTab] = useState<'table' | 'sql' | 'details'>('table')
   const [copied, setCopied] = useState(false)
   const [voted, setVoted] = useState('')
+
   async function copySql() {
     try { await navigator.clipboard.writeText(run.sql || '') } catch { /* clipboard unavailable */ }
-    setCopied(true); setTimeout(() => setCopied(false), 2000)
+    setCopied(true); setTimeout(() => setCopied(false), 1800)
   }
+
+  const head = (
+    <div className="result-head">
+      <h2>{run.question}</h2>
+      <div className="result-meta">
+        <StatusBadge status={run.status} />
+        {run.metric && <span className="mono">{run.metric}</span>}
+        {run.status === 'executed' && <>
+          <span>{run.row_count} rows</span>
+          <span>{run.duration_ms} ms</span>
+          <span>{run.cache_hit ? 'cache hit' : 'fresh'}</span>
+          <span>${(run.cost ?? 0).toFixed(4)}</span>
+        </>}
+      </div>
+    </div>
+  )
+
   if (run.status === 'clarifying') {
     return (
-      <div className="state-panel state-blue">
-        <div className="state-icon">?</div>
-        <h3>One quick question</h3>
-        <p>{run.clarifying_question}</p>
-        <div className="option-cards">{(run.clarifying_options || []).map((o: string) => (
-          <button className="option-card" key={o} onClick={() => onClarify(o)}>{o}</button>
-        ))}</div>
-        <p className="muted" style={{ marginTop: 14 }}>Asking back is a success state — better than a confident wrong number.</p>
-      </div>
-    )
-  }
-  if (run.status === 'refused' || run.status === 'blocked') {
-    return (
-      <div className="state-panel state-amber">
-        <div className="state-icon">×</div>
-        <h3>{run.status === 'blocked' ? 'Blocked by the validator' : 'Cannot answer from the modelled data'}</h3>
-        <p>{run.refusal}</p>
-        <div className="try-instead">
-          <span className="muted">Nearest answerable question:</span>
-          <button className="btn btn-sm" onClick={() => onClarify('What is total revenue by month?')}>What is total revenue by month? →</button>
+      <section className="panel">
+        {head}
+        <div className="callout info flat">
+          <h3>Which one did you mean?</h3>
+          <p>{run.clarifying_question}</p>
+          <div className="options">{(run.clarifying_options || []).map((o: string) => (
+            <button className="option" key={o} onClick={() => onClarify(o)}>{o}</button>
+          ))}</div>
         </div>
-      </div>
+      </section>
     )
   }
-  if (run.status === 'failed') {
+  if (run.status === 'refused' || run.status === 'blocked' || run.status === 'failed') {
+    const blocked = run.status === 'blocked'
     return (
-      <div className="state-panel state-red">
-        <div className="state-icon">!</div>
-        <h3>Execution failed</h3>
-        <p>{run.explanation}</p>
-        <div className="code-panel"><pre>{(run.attempts || []).map((a: any) => `#${a.attempt}: ${a.error}`).join('\n')}</pre></div>
-        <div className="try-instead">
-          <span className="muted">Try narrowing the question, or:</span>
-          <button className="btn btn-sm" onClick={() => onClarify('What is total revenue by month?')}>What is total revenue by month? →</button>
+      <section className="panel">
+        {head}
+        <div className={`callout ${run.status === 'failed' ? 'bad' : 'warn'} flat`}>
+          <h3>{blocked ? 'Blocked before execution' : run.status === 'failed' ? 'Execution failed' : 'Not answerable from the modelled data'}</h3>
+          <p>{run.status === 'failed' ? run.explanation : run.refusal}</p>
+          {run.status === 'failed' && (run.attempts || []).length > 0 && (
+            <pre className="code">{(run.attempts || []).map((a: any) => `attempt ${a.attempt}: ${a.error}`).join('\n')}</pre>
+          )}
+          <p className="muted">Nothing was run against the database{run.status === 'failed' ? ' successfully' : ''}. Try: <button className="link-btn" onClick={() => onClarify('What is total revenue by month?')}>What is total revenue by month?</button></p>
         </div>
-      </div>
+      </section>
     )
   }
-  const chartLabel = run.chart_spec?.type && run.chart_spec.type !== 'none'
-    ? `${run.chart_spec.type === 'stat' ? 'Single value' : run.chart_spec.type === 'line' ? 'Trend' : 'Comparison'} · ${prettyMetric(run.metric || 'result')}`
-    : null
+
   return (
-    <div className="card glow">
-      {run.chart_spec?.type === 'stat' ? (
-        <div className="result-hero">
-          <div className="result-metric">{prettyMetric(run.metric || 'Result')}</div>
-          <Chart spec={run.chart_spec} />
-        </div>
-      ) : (
-        <div className="chart-panel">
-          <h4>{chartLabel || prettyMetric(run.metric || 'Result')}</h4>
-          <p className="chart-sub">{run.lineage?.definition || ''}</p>
-          <Chart spec={run.chart_spec} />
-        </div>
-      )}
-      <p className="lead">{run.explanation}</p>
-      {run.rows?.length === 0 && <p className="muted">Empty result — the filters and period returned no rows. This is not the same as zero.</p>}
-      <div className="actions-row">
-        <button className="btn btn-sm" disabled={!!voted} onClick={() => { api.feedback(run.id, 'up'); setVoted('up') }}>{voted === 'up' ? '✓ Helpful' : 'Helpful'}</button>
-        <button className="btn btn-sm" disabled={!!voted} onClick={() => { api.feedback(run.id, 'down'); setVoted('down') }}>{voted === 'down' ? '✓ Noted' : 'Wrong'}</button>
-        <button className="btn btn-sm btn-primary" onClick={onSave}>+ Save as scheduled insight</button>
+    <section className="panel">
+      {head}
+      <div className="result-body">
+        <Chart spec={run.chart_spec} />
+        {run.explanation && <p className="answer">{run.explanation}</p>}
+        {run.rows?.length === 0 && <p className="muted">The query returned no rows for these filters. That is not the same as zero.</p>}
       </div>
-      <details>
-        <summary>Result table ({run.row_count} rows)</summary>
-        <div className="table-wrap">
-          <table>
-            <thead><tr>{(run.columns || []).map((c: string) => <th key={c}>{c}</th>)}</tr></thead>
+
+      <div className="tabs" role="tablist">
+        {(['table', 'sql', 'details'] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+            {t === 'table' ? `Data (${run.row_count})` : t === 'sql' ? 'SQL' : 'Lineage & checks'}
+          </button>
+        ))}
+      </div>
+      <div className="tab-body">
+        {tab === 'table' && (
+          <div className="table-wrap bordered">
+            <table className="data-table compact">
+              <thead><tr>{(run.columns || []).map((c: string) => <th key={c}>{c}</th>)}</tr></thead>
+              <tbody>
+                {(run.rows || []).slice(0, 50).map((r: any[], i: number) => (
+                  <tr key={i}>{r.map((v, j) => <td key={j} className={typeof v === 'number' ? 'num' : ''}>{typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(v)}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+            {run.row_count > 50 && <div className="table-more">Showing 50 of {run.row_count} rows</div>}
+          </div>
+        )}
+        {tab === 'sql' && (
+          <div className="code-wrap">
+            <button className="btn btn-sm code-copy" onClick={copySql}>{copied ? 'Copied' : 'Copy'}</button>
+            <pre className="code">{run.sql}</pre>
+          </div>
+        )}
+        {tab === 'details' && (
+          <>
+            <dl className="facts">
+              <div><dt>Definition</dt><dd>{run.lineage?.definition || '—'}</dd></div>
+              <div><dt>Validation</dt><dd>{run.validation?.rule || 'passed'} · {run.validation?.dialect || ''} · limit {run.validation?.limit ?? '—'}</dd></div>
+              <div><dt>Attempts</dt><dd>{Math.max(run.attempts?.length || 0, 1)}</dd></div>
+              <div><dt>Semantic layer</dt><dd>v{run.layer_version}</dd></div>
+              <div><dt>Planner</dt><dd>{run.llm_mode || '—'} · {run.tokens ?? 0} tokens</dd></div>
+            </dl>
+            {(run.plan_steps || []).length > 0 && (
+              <ol className="pipeline static">
+                {(run.plan_steps || []).map((s: any, i: number) => <li key={i} className="done">{s.action}</li>)}
+              </ol>
+            )}
+          </>
+        )}
+      </div>
+
+      <footer className="result-foot">
+        <form className="followup" onSubmit={(e) => { e.preventDefault(); onFollowUp() }}>
+          <input value={followUp} onChange={(e) => setFollowUp(e.target.value)} placeholder={`Follow up on ${run.metric || 'this'}: “by region”, “in March”…`} aria-label="Follow-up question" />
+          <button className="btn" disabled={!followUp.trim()}>Ask</button>
+        </form>
+        <div className="foot-actions">
+          <span className="muted">Correct?</span>
+          <button className={`btn btn-sm ${voted === 'up' ? 'on' : ''}`} disabled={!!voted} onClick={() => { api.feedback(run.id, 'up'); setVoted('up') }}>Yes</button>
+          <button className={`btn btn-sm ${voted === 'down' ? 'on' : ''}`} disabled={!!voted} onClick={() => { api.feedback(run.id, 'down'); setVoted('down') }}>No</button>
+          <button className="btn btn-sm" onClick={onSave}>Schedule</button>
+        </div>
+      </footer>
+    </section>
+  )
+}
+
+/* ======================================================================= */
+/* Eval                                                                     */
+
+function EvalPage({ result, running, signedIn }: { result: any; running: boolean; signedIn: boolean }) {
+  if (!result) {
+    return (
+      <Panel>
+        <div className="empty inset">
+          <h3>{running ? 'Running the golden set…' : 'No evaluation in this session'}</h3>
+          <p>Runs the real ask path on 50 golden cases, the 11-case safety suite and a four-step ablation. The numbers come from the live run. It needs the demo admin account{signedIn ? '' : ', so sign in first'}.</p>
+        </div>
+      </Panel>
+    )
+  }
+  const pct = (v: number) => `${(v * 100).toFixed(0)}%`
+  const ab = result.ablation
+  return (
+    <>
+      <div className="kpis four">
+        <div className="kpi"><div className="kpi-label">Execution accuracy</div><div className="kpi-value">{pct(result.execution_accuracy)}</div><div className="kpi-foot"><span className="delta flat">{result.golden_cases} golden cases</span></div></div>
+        <div className="kpi"><div className="kpi-label">Valid SQL rate</div><div className="kpi-value">{pct(result.valid_sql_rate)}</div><div className="kpi-foot"><span className="delta flat">of drafted SQL</span></div></div>
+        <div className="kpi"><div className="kpi-label">Safety suite</div><div className="kpi-value">{result.safety_suite.blocked}/{result.safety_suite.total}</div><div className="kpi-foot"><span className="delta flat">unsafe queries blocked</span></div></div>
+        <div className="kpi"><div className="kpi-label">Self-correction</div><div className="kpi-value">{result.correction_success ? 'Fixed' : 'Failed'}</div><div className="kpi-foot"><span className="delta flat">{result.correction_attempts_on_broken_draft} attempt(s) on a broken draft</span></div></div>
+      </div>
+      {ab && (
+        <Panel title="Ablation" sub={`What each layer adds, same ${result.golden_cases} cases`} flush>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead><tr><th>Configuration</th><th className="num">Accuracy</th><th className="num">Valid SQL</th><th className="num">Avg latency</th><th className="num">Cache hit</th></tr></thead>
+              <tbody>
+                <tr><td>Direct LLM baseline</td>
+                  {ab.direct_llm_baseline.status === 'run'
+                    ? <><td className="num">{pct(ab.direct_llm_baseline.execution_accuracy)}</td><td className="num">—</td><td className="num">—</td><td className="num">—</td></>
+                    : <td colSpan={4} className="muted">{ab.direct_llm_baseline.status}</td>}
+                </tr>
+                {[['+ Semantic layer', ab.semantic_layer_only], ['+ Validator & correction', ab.validator_and_correction], ['Full system + cache', ab.full_system_cached]].map(([name, r]: any) => (
+                  <tr key={name}>
+                    <td>{name}</td>
+                    <td className="num">{pct(r.execution_accuracy)}</td>
+                    <td className="num">{pct(r.valid_sql_rate)}</td>
+                    <td className="num">{r.avg_latency_ms} ms</td>
+                    <td className="num">{r.cache_hit_rate != null ? pct(r.cache_hit_rate) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+      <Panel title="Per-case results" sub={`${result.per_case.filter((c: any) => c.passed).length} of ${result.per_case.length} passed`} flush>
+        <div className="table-wrap tall">
+          <table className="data-table compact">
+            <thead><tr><th>ID</th><th>Category</th><th>Expected</th><th>Got</th><th>Result</th></tr></thead>
             <tbody>
-              {(run.rows || []).slice(0, 20).map((r: any[], i: number) => (
-                <tr key={i}>{r.map((v, j) => <td key={j}>{String(v)}</td>)}</tr>
+              {result.per_case.map((c: any) => (
+                <tr key={c.id}>
+                  <td className="mono">{c.id}</td><td>{c.category}</td><td>{c.expected}</td><td>{c.got}</td>
+                  <td><span className={`badge ${c.passed ? 'ok' : 'bad'}`}><i />{c.passed ? 'Pass' : 'Fail'}</span></td>
+                </tr>
               ))}
             </tbody>
           </table>
         </div>
-      </details>
-      <details>
-        <summary>SQL, lineage &amp; validation</summary>
-        <div className="code-panel">
-          <div className="code-panel-head"><span>Validated SQL</span><button className="btn btn-sm" onClick={copySql}>{copied ? '✓ Copied' : 'Copy SQL'}</button></div>
-          <pre>{run.sql}</pre>
-        </div>
-        <p className="muted">Metric: {run.metric} — {run.lineage?.definition}</p>
-        <div className="meta-grid">
-          <div className="meta-item"><div className="k">Layer</div><div className="v">v{run.layer_version}</div></div>
-          <div className="meta-item"><div className="k">Validation</div><div className="v">{run.validation?.rule || 'passed'}</div></div>
-          <div className="meta-item"><div className="k">Attempts</div><div className="v">{Math.max(run.attempts?.length || 0, 1)}</div></div>
-          <div className="meta-item"><div className="k">Cache</div><div className="v">{run.cache_hit ? 'hit' : 'miss'}</div></div>
-          <div className="meta-item"><div className="k">Cost</div><div className="v">${run.cost ?? 0}</div></div>
-          <div className="meta-item"><div className="k">Duration</div><div className="v">{run.duration_ms} ms</div></div>
-          <div className="meta-item"><div className="k">LLM mode</div><div className="v">{run.llm_mode}</div></div>
-        </div>
-        <div className="plan-flow">
-          {(run.plan_steps || []).map((s: any, i: number) => (
-            <React.Fragment key={i}>
-              {i > 0 && <span className="plan-arrow">→</span>}
-              <span className="plan-chip">{s.action}</span>
-            </React.Fragment>
-          ))}
-        </div>
-      </details>
-    </div>
+      </Panel>
+    </>
   )
 }

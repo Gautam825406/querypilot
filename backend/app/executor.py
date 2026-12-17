@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from pathlib import Path
@@ -16,6 +17,12 @@ from sqlalchemy import create_engine, text
 from .config import settings
 
 _PG_ENGINE = None
+
+# DuckDB refuses a second connection to the same file in this process when
+# its configuration differs (read-only engine vs. plain read-only check vs.
+# read-write upload). Requests run on a thread pool, so every DuckDB
+# connection in the app is taken under this one lock. Postgres is unaffected.
+DUCKDB_LOCK = threading.RLock()
 
 
 def get_dialect() -> str:
@@ -56,6 +63,13 @@ def execute_sql(sql: str, db_path: str | None = None, timeout: int | None = None
             rows = [list(r) for r in result.fetchmany(settings.row_limit)]
             return cols, rows
 
+    if settings.dialect != "postgres":
+        with DUCKDB_LOCK:
+            return _timed(_run, engine, timeout)
+    return _timed(_run, engine, timeout)
+
+
+def _timed(_run, engine, timeout):
     start = time.time()
     with ThreadPoolExecutor(max_workers=1) as pool:
         fut = pool.submit(_run)

@@ -205,6 +205,15 @@ def history(limit: int = 50):
     return {"runs": out}
 
 
+@app.get("/api/overview")
+def overview(year: int | None = None):
+    """KPI dashboard for the demo workspace (validated, read-only, not logged as runs)."""
+    from .overview import build_overview
+    if year is not None and not 2000 <= year <= 2100:
+        raise HTTPException(422, "year must be between 2000 and 2100")
+    return build_overview(year)
+
+
 @app.get("/api/semantic/metrics")
 def metrics():
     return {"layer_version": layer.version, "metrics": list(layer.metrics.values())}

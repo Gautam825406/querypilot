@@ -693,9 +693,11 @@ def _ensure_demo_db():
                 "Postgres demo data not ensured (%s); asks may fail until the "
                 "database is seeded with: python -m app.seed --postgres", e)
         return
+    from .executor import DUCKDB_LOCK
     db = Path(settings.database_path)
-    if not db.exists() or seed_version_duckdb(db) != SEED_VERSION:
-        seed(db)
+    with DUCKDB_LOCK:
+        if not db.exists() or seed_version_duckdb(db) != SEED_VERSION:
+            seed(db)
 
 
 def run_ask(question: str, workspace: str = "demo", prior: dict | None = None,

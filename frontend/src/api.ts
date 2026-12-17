@@ -33,6 +33,7 @@ async function req(path: string, init?: RequestInit) {
 
 export const api = {
   health: () => req('/api/health'),
+  overview: (year?: number) => req(`/api/overview${year ? `?year=${year}` : ''}`),
   ask: (question: string, workspace = 'demo') =>
     req('/api/ask', { method: 'POST', body: JSON.stringify({ question, workspace }) }),
   // ---- CSV uploads (multipart — needs FormData, not JSON) ----
